@@ -276,7 +276,7 @@
             <option value="name">정렬: 기관명 가나다순</option>
           </select>
           <button class="small-btn" id="printBtn">🖨️ 보고서 출력</button>
-          <button class="small-btn" id="imageBtn">🖼️ 이미지로 공유</button>
+          <button class="small-btn" id="imageBtn">📤 이미지로 공유 (카톡 등)</button>
           <button class="small-btn" id="deleteDayBtn" style="color:var(--danger);">🗑️ 이 일자 삭제</button>
         </span>
       </h1>
@@ -600,7 +600,7 @@
     if (window.html2canvas) return Promise.resolve(window.html2canvas);
     return new Promise((resolve, reject) => {
       const sc = document.createElement('script');
-      sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
+      sc.src = 'vendor/html2canvas.min.js?v=1';
       sc.onload = () => resolve(window.html2canvas);
       sc.onerror = () => reject(new Error('이미지 변환 모듈을 불러오지 못했습니다.'));
       document.head.appendChild(sc);
@@ -628,6 +628,11 @@
       imagePreview.src = imageUrl;
       const file = new File([imageBlob], imageName, { type:'image/png' });
       const canShare = !!(navigator.canShare && navigator.canShare({ files:[file] }));
+      // task-reminder 와 같은 방식: 공유가 되는 기기(휴대폰)는 바로 공유창(카카오톡 등)을 띄운다
+      if (canShare){
+        try { await navigator.share({ files:[file] }); return; } catch (e){ if (e && e.name === 'AbortError') return; }
+      }
+      // 공유창이 안 뜨는 곳(PC 등)은 미리보기에서 복사·저장
       document.getElementById('imgShareBtn').style.display = canShare ? '' : 'none';
       document.getElementById('imgCopyBtn').style.display = (navigator.clipboard && window.ClipboardItem) ? '' : 'none';
       imageModalDesc.textContent = canShare
