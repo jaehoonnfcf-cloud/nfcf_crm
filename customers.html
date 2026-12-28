@@ -592,10 +592,15 @@
 
         <div class="field">
           <label>💰 금융현황 (비과세한도)</label>
+          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:6px 0 8px;">
+            <label for="mBalanceDate" style="margin:0; font-size:13px;">📅 수신·여신 잔액 기준일</label>
+            <input type="date" id="mBalanceDate" style="flex:1; min-width:150px;" />
+          </div>
           <div style="display:flex; gap:10px; flex-wrap:wrap;">
             <input type="text" inputmode="numeric" class="money-input" id="mDeposit" placeholder="우리조합 수신" style="flex:1; min-width:120px;" />
             <input type="text" inputmode="numeric" class="money-input" id="mLoan" placeholder="우리조합 여신" style="flex:1; min-width:120px;" />
           </div>
+          <div class="readonly-note" id="mBalanceHint" style="margin-top:6px; font-size:12px; color:var(--muted);">기준일의 수신·여신 잔액을 입력하면 상담일지에 그대로 기록됩니다. 잔액이 없으면 0을 입력하세요.</div>
           <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">
             <input type="text" inputmode="numeric" class="money-input" id="mOtherFinancial" placeholder="타금융 금액" style="flex:1; min-width:120px;" />
             <input type="text" inputmode="numeric" class="money-input" id="mTaxFreeLimit" placeholder="잔여한도(비과세)" style="flex:1; min-width:120px;" />
@@ -1662,6 +1667,7 @@
   const submitMembershipBtn = document.getElementById('submitMembershipBtn');
   const mNo = document.getElementById('mNo');
   const mHintNo = document.getElementById('mHintNo');
+  const mBalanceDate = document.getElementById('mBalanceDate');
   const mJoinOtherCheck = document.getElementById('mJoinOtherCheck');
   const mJoinChannelOther = document.getElementById('mJoinChannelOther');
   const mReferrerHint = document.getElementById('mReferrerHint');
@@ -1680,6 +1686,8 @@
 
   function openMembershipModal(){
     membershipForm.reset();
+    mBalanceDate.max = todayDateStr();
+    mBalanceDate.value = todayDateStr();
     mHintNo.innerHTML = '';
     mHintNo.style.display = 'none';
     mReferrerHint.style.display = 'none';
@@ -1858,7 +1866,8 @@
           ${qualLine}
         </td></tr>
         <tr><td class="mp-label">금융현황<br>(비과세한도)</td><td>
-          수신: ${v.deposit ? Number(v.deposit).toLocaleString('ko-KR') : '-'} &nbsp;&nbsp; 여신: ${v.loan ? Number(v.loan).toLocaleString('ko-KR') : '-'}<br>
+          ${v.balanceDate ? `<strong>잔액 기준일: ${v.balanceDate}</strong><br>` : ''}
+          수신: ${v.deposit != null ? Number(v.deposit).toLocaleString('ko-KR') : '-'} &nbsp;&nbsp; 여신: ${v.loan != null ? Number(v.loan).toLocaleString('ko-KR') : '-'}<br>
           (우리조합 기준 / 타금융: ${v.otherFinancial ? Number(v.otherFinancial).toLocaleString('ko-KR') : '-'} / 잔여한도: ${v.taxFreeLimit ? Number(v.taxFreeLimit).toLocaleString('ko-KR') : '-'})
         </td></tr>
         <tr><td class="mp-label">가입경로</td><td>${joinRows['금융상담']}<br>${joinRows['임업상담']}<br>${joinRows['소개']}<br>${joinRows['기타']}${referrerLine}</td></tr>
@@ -1935,6 +1944,14 @@
       return;
     }
 
+    // 수기 입력한 잔액은 월말 잔액(balance_snapshots, 관리자 전용)에 섞지 않고 상담일지에 기준일과 함께 남깁니다.
+    const balanceDate = (deposit !== null || loan !== null) ? mBalanceDate.value : null;
+    if (balanceDate === ''){
+      alert('수신·여신 잔액 기준일을 입력해주세요.');
+      mBalanceDate.focus();
+      return;
+    }
+
     submitMembershipBtn.disabled = true;
     submitMembershipBtn.textContent = '⏳ 확인 중...';
 
@@ -1994,16 +2011,6 @@
     // 조합원 명단(관리자 CSV 업로드)에 반영되어야 조합원으로 인정됩니다.
     // 여기서는 members 테이블에 반영하지 않고, membership_applications 기록만 남깁니다.
 
-    if (deposit || loan){
-      await sb.from('balance_snapshots').insert({
-        customer_no: no,
-        snapshot_date: todayDateStr(),
-        deposit_balance: deposit ? Number(deposit) : null,
-        loan_balance: loan ? Number(loan) : null,
-        uploaded_by: currentUserEmail
-      });
-    }
-
     if (consultNote){
       await sb.from('customer_activities').insert({
         customer_no: no,
@@ -2017,6 +2024,9 @@
 
     const { error: appError } = await sb.from('membership_applications').insert({
       customer_no: no,
+      balance_date: balanceDate,
+      deposit_balance: deposit,
+      loan_balance: loan,
       other_financial_amount: otherFinancial ? Number(otherFinancial) : null,
       remaining_tax_free_limit: taxFreeLimit ? Number(taxFreeLimit) : null,
       join_financial: joinFinancial,
@@ -2056,7 +2066,7 @@
     }
 
     renderMembershipPrintView({
-      no, name, deposit, loan, otherFinancial, taxFreeLimit,
+      no, name, balanceDate, deposit, loan, otherFinancial, taxFreeLimit,
       joinFinancial, joinForestry, joinReferral, joinOtherCheck, joinChannelOther, referrerNo, referralRelation,
       qualificationType, forestLocation, forestArea, forestShareOnly, forestryQualification, forestryBusiness, forestryNote,
       interestPlan, interestFinancial, interestForestry, interestOtherCheck, interestOther,

@@ -361,10 +361,15 @@
       <div class="form-row" style="margin-top:14px;">
         <div>
           <label class="readonly-note">💰 금융현황 (비과세한도)</label>
+          <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap; margin:6px 0 8px;">
+            <label for="amdBalanceDate" style="margin:0; font-size:13px;">📅 수신·여신 잔액 기준일</label>
+            <input type="date" id="amdBalanceDate" style="flex:1; min-width:150px;" />
+          </div>
           <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:6px;">
             <input type="text" inputmode="numeric" class="money-input" id="amdDeposit" placeholder="우리조합 수신" style="flex:1; min-width:120px;" />
             <input type="text" inputmode="numeric" class="money-input" id="amdLoan" placeholder="우리조합 여신" style="flex:1; min-width:120px;" />
           </div>
+          <div class="readonly-note" id="amdBalanceHint" style="margin-top:6px; font-size:12px; color:var(--muted);"></div>
           <div style="display:flex; gap:10px; flex-wrap:wrap; margin-top:8px;">
             <input type="text" inputmode="numeric" class="money-input" id="amdOtherFinancial" placeholder="타금융 금액" style="flex:1; min-width:120px;" />
             <input type="text" inputmode="numeric" class="money-input" id="amdTaxFreeLimit" placeholder="잔여한도(비과세)" style="flex:1; min-width:120px;" />
@@ -670,6 +675,30 @@
 
   let customerSummary = null;
 
+  // 관리자가 업로드한 최근 월말 잔액
+  function monthEndBalance(){
+    return {
+      date: customerSummary?.latest_snapshot_date ?? null,
+      deposit: customerSummary?.current_deposit_balance ?? null,
+      loan: customerSummary?.current_loan_balance ?? null
+    };
+  }
+
+  // 월말 잔액보다 나중 기준일로 상담일지에 입력된 금액이 있으면 그 금액을 최신 잔액으로 보여준다.
+  function balanceSummaryItem(label, monthEnd, monthEndDiff, manual, data){
+    const useManual = manual?.value != null && (!data.latest_snapshot_date || manual.date > data.latest_snapshot_date);
+    const value = useManual ? manual.value : monthEnd;
+    const date = useManual ? manual.date : data.latest_snapshot_date;
+    const source = useManual ? '상담일지 입력' : '월말 잔액';
+    const diff = useManual
+      ? (monthEnd != null ? `${diffText(manual.value - monthEnd)} <span class="label">(${data.latest_snapshot_date} 대비)</span>` : '')
+      : diffText(monthEndDiff);
+    return `<div class="summary-item"><div class="label">${label}</div>
+        <div class="value">${fmtNum(value)}</div>
+        <div class="value">${diff}</div>
+        <div class="label">${date ? `${date} 기준 · ${source}` : '-'}</div></div>`;
+  }
+
   async function loadCustomerSummary(){
     const { data, error } = await sb.from('customer_balance_diff').select('*').eq('customer_no', customerNo).maybeSingle();
     if (error || !data){
@@ -721,14 +750,21 @@
       referredListEl.innerHTML = `<span class="readonly-note">추천한 조합원이 없습니다.</span>`;
     }
 
+    const { data: manualRow } = await sb.from('membership_applications')
+      .select('balance_date, deposit_balance, loan_balance')
+      .eq('customer_no', customerNo)
+      .not('balance_date', 'is', null)
+      .order('balance_date', { ascending: false })
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const manualDeposit = manualRow && { date: manualRow.balance_date, value: manualRow.deposit_balance };
+    const manualLoan = manualRow && { date: manualRow.balance_date, value: manualRow.loan_balance };
+
     document.getElementById('summaryGrid').innerHTML = `
-      <div class="summary-item"><div class="label">수신잔액 (최근월 기준)</div>
-        <div class="value">${fmtNum(data.current_deposit_balance)}</div>
-        <div class="value">${diffText(data.deposit_diff)}</div></div>
-      <div class="summary-item"><div class="label">여신잔액 (최근월 기준)</div>
-        <div class="value">${fmtNum(data.current_loan_balance)}</div>
-        <div class="value">${diffText(data.loan_diff)}</div></div>
-      <div class="summary-item"><div class="label">최근 잔액 기준월</div><div class="value">${data.latest_snapshot_date || '-'}</div></div>
+      ${balanceSummaryItem('수신잔액 (최신)', data.current_deposit_balance, data.deposit_diff, manualDeposit, data)}
+      ${balanceSummaryItem('여신잔액 (최신)', data.current_loan_balance, data.loan_diff, manualLoan, data)}
+      <div class="summary-item"><div class="label">최근 월말 잔액 기준일</div><div class="value">${data.latest_snapshot_date || '-'}</div></div>
     `;
 
     const isMine = data.assigned_to === currentUserEmail;
@@ -765,6 +801,7 @@
           ${qualLine}
         </td></tr>
         <tr><td class="mp-label">금융현황<br>(비과세한도)</td><td>
+          ${v.balance_date ? `<strong>잔액 기준일: ${v.balance_date}</strong><br>` : ''}
           수신: ${v.deposit != null ? Number(v.deposit).toLocaleString('ko-KR') : '-'} &nbsp;&nbsp; 여신: ${v.loan != null ? Number(v.loan).toLocaleString('ko-KR') : '-'}<br>
           (우리조합 기준 / 타금융: ${v.other_financial_amount != null ? Number(v.other_financial_amount).toLocaleString('ko-KR') : '-'} / 잔여한도: ${v.remaining_tax_free_limit != null ? Number(v.remaining_tax_free_limit).toLocaleString('ko-KR') : '-'})
         </td></tr>
@@ -809,13 +846,10 @@
     openMembershipDocBtn.textContent = '📋 상담일지 보기';
     openMembershipDocBtn.style.display = 'inline-flex';
 
-    const { data: snapshotRow } = await sb
-      .from('balance_snapshots')
-      .select('deposit_balance, loan_balance')
-      .eq('customer_no', customerNo)
-      .order('snapshot_date', { ascending: false })
-      .limit(1)
-      .maybeSingle();
+    // 상담일지에 저장된 기준일·잔액을 그대로 쓴다. 기준일이 없는 예전 일지만 최근 월말 잔액으로 대신한다.
+    const balance = appRow.balance_date
+      ? { date: appRow.balance_date, deposit: appRow.deposit_balance, loan: appRow.loan_balance }
+      : monthEndBalance();
 
     let referrerLabel = '';
     if (customerSummary?.referred_by){
@@ -827,8 +861,10 @@
       ...appRow,
       name: customerSummary?.name || '',
       customer_no: customerNo,
-      deposit: snapshotRow?.deposit_balance ?? null,
-      loan: snapshotRow?.loan_balance ?? null,
+      hasOwnBalance: !!appRow.balance_date,
+      balance_date: balance.date,
+      deposit: balance.deposit,
+      loan: balance.loan,
       referrerLabel,
       customerSummaryReferredBy: !!customerSummary?.referred_by
     };
@@ -872,6 +908,8 @@
   const amdReferrerHint = document.getElementById('amdReferrerHint');
   const amdFamilyHint = document.getElementById('amdFamilyHint');
   const amdSubmitBtn = document.getElementById('amdSubmitBtn');
+  const amdBalanceDate = document.getElementById('amdBalanceDate');
+  const amdBalanceHint = document.getElementById('amdBalanceHint');
   let editingMembershipRecord = null;
 
   function fmtMoneyValue(n){
@@ -899,11 +937,19 @@
 
     editingMembershipRecord = existing || null;
 
+    const monthEnd = monthEndBalance();
+    amdBalanceDate.max = todayDateStr();
+    amdBalanceDate.value = existing?.hasOwnBalance ? existing.balance_date : todayDateStr();
+    document.getElementById('amdDeposit').value = existing?.hasOwnBalance ? fmtMoneyValue(existing.deposit) : '';
+    document.getElementById('amdLoan').value = existing?.hasOwnBalance ? fmtMoneyValue(existing.loan) : '';
+    amdBalanceHint.textContent = '기준일의 수신·여신 잔액을 입력하면 상담일지에 그대로 기록됩니다. 잔액이 없으면 0을 입력하세요.'
+      + (monthEnd.date
+        ? ` 둘 다 비워두면 최근 월말 잔액(${monthEnd.date} · 수신 ${fmtMoneyValue(monthEnd.deposit) || '-'} / 여신 ${fmtMoneyValue(monthEnd.loan) || '-'})으로 기록됩니다.`
+        : '');
+
     if (existing){
       addMembershipDocTitle.textContent = '✏️ 조합원 상담일지 수정';
       amdSubmitBtn.textContent = '✏️ 수정 저장';
-      document.getElementById('amdDeposit').value = fmtMoneyValue(existing.deposit);
-      document.getElementById('amdLoan').value = fmtMoneyValue(existing.loan);
       document.getElementById('amdOtherFinancial').value = fmtMoneyValue(existing.other_financial_amount);
       document.getElementById('amdTaxFreeLimit').value = fmtMoneyValue(existing.remaining_tax_free_limit);
       document.getElementById('amdJoinFinancial').checked = !!existing.join_financial;
@@ -944,8 +990,6 @@
     } else {
       addMembershipDocTitle.textContent = '📋 조합원 상담일지 추가';
       amdSubmitBtn.textContent = '📋 저장';
-      document.getElementById('amdDeposit').value = fmtMoneyValue(customerSummary?.current_deposit_balance);
-      document.getElementById('amdLoan').value = fmtMoneyValue(customerSummary?.current_loan_balance);
       document.getElementById('amdConsultantName').value = currentUserName;
     }
 
@@ -1121,6 +1165,13 @@
       return;
     }
 
+    const hasManualBalance = deposit !== null || loan !== null;
+    if (hasManualBalance && !amdBalanceDate.value){
+      alert('수신·여신 잔액 기준일을 입력해주세요.');
+      amdBalanceDate.focus();
+      return;
+    }
+
     amdSubmitBtn.disabled = true;
     amdSubmitBtn.textContent = '⏳ 확인 중...';
 
@@ -1166,16 +1217,8 @@
     // 조합원 명단(관리자 CSV 업로드)에 반영되어야 조합원으로 인정됩니다.
     // 여기서는 members 테이블에 반영하지 않고, membership_applications 기록만 남깁니다.
 
-    if (deposit || loan){
-      // 수기 입력한 여수신잔액은 상담일(과거일 수 있음)이 아니라 입력 시점(오늘) 기준 최신값으로 저장합니다.
-      await sb.from('balance_snapshots').upsert({
-        customer_no: customerNo,
-        snapshot_date: todayDateStr(),
-        deposit_balance: deposit ? Number(deposit) : null,
-        loan_balance: loan ? Number(loan) : null,
-        uploaded_by: currentUserEmail
-      }, { onConflict: 'customer_no,snapshot_date' });
-    }
+    // 수기 입력한 잔액은 월말 잔액(balance_snapshots, 관리자 전용)에 섞지 않고 상담일지에 기준일과 함께 남깁니다.
+    const balance = hasManualBalance ? { date: amdBalanceDate.value, deposit, loan } : monthEndBalance();
 
     if (consultNote){
       const { data: existingActivity } = await sb.from('customer_activities')
@@ -1197,6 +1240,9 @@
     }
 
     const appPayload = {
+      balance_date: balance.date,
+      deposit_balance: balance.deposit,
+      loan_balance: balance.loan,
       other_financial_amount: otherFinancial ? Number(otherFinancial) : null,
       remaining_tax_free_limit: taxFreeLimit ? Number(taxFreeLimit) : null,
       join_financial: joinFinancial,
